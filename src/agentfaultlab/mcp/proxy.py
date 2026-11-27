@@ -30,6 +30,7 @@ import threading
 from typing import Any, BinaryIO, Optional
 
 from . import jsonrpc
+from .contract import EffectContract
 from .injector import Action, Decision, FaultInjector, FaultPlan, truncate_list_argument
 from .jsonrpc import Message, MessageWriter
 from .session import TraceWriter
@@ -47,6 +48,8 @@ class StdioFaultProxy:
         env: Optional[dict[str, str]] = None,
         trace: Optional[TraceWriter] = None,
         containment: Optional[Any] = None,
+        contract: Optional[EffectContract] = None,
+        hide_tools: Optional[set[str]] = None,
     ) -> None:
         if not command:
             raise ValueError("a server command is required")
@@ -67,6 +70,15 @@ class StdioFaultProxy:
         self._withhold_lock = threading.Lock()
         self._timers: list[threading.Timer] = []
         self._next_shadow_id = 0
+        #: The effect contract, when the server is to be wrapped in it. It
+        #: sits between the injector and the server, so an injected fault is
+        #: a loss between the client and a server that keeps the contract.
+        self.contract = contract
+        #: Tools removed from `tools/list` and refused if called, which makes
+        #: a tool unconfirmable without changing the server (fix arm, part B).
+        self.hide_tools = frozenset(hide_tools or ())
+        #: `tools/list` request ids whose answers the proxy rewrites.
+        self._listing_ids: set[Any] = set()
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -137,6 +149,9 @@ class StdioFaultProxy:
             if message is None:
                 return
             self._record("client->proxy", message)
+            if message.get("method") == "tools/list" and "id" in message:
+                with self._withhold_lock:
+                    self._listing_ids.add(message["id"])
             try:
                 self._handle_from_client(message)
             except (OSError, ValueError) as exc:
@@ -152,20 +167,35 @@ class StdioFaultProxy:
                 return
             self._record("server->proxy", message)
             identifier = message.get("id")
+            owed: list[Message] = []
             if jsonrpc.is_response(message):
                 with self._withhold_lock:
-                    withheld = identifier in self._withhold
-                    self._withhold.discard(identifier)
-                if withheld:
-                    # This is the fault: the server answered, the client will
-                    # never hear it, and it cannot tell commit from no commit.
-                    self._annotate("withheld", id=identifier, payload=message)
-                    continue
-            self._send_to_client(message)
+                    listing = identifier in self._listing_ids
+                    self._listing_ids.discard(identifier)
+                if listing:
+                    message = self._rewrite_listing(message)
+                elif self.contract is not None:
+                    # Journal the answer before any withholding: the server
+                    # did reply, and the contract must know it even when the
+                    # fault keeps the reply from the client.
+                    message, owed = self.contract.on_response(message)
+            self._deliver(message)
+            for reply in owed:
+                self._annotate("contract", action="coalesced_reply", id=reply.get("id"))
+                self._deliver(reply)
 
     # ------------------------------------------------------------------ handling
 
     def _handle_from_client(self, message: Message) -> None:
+        hidden = jsonrpc.tool_name(message)
+        if hidden is not None and hidden in self.hide_tools:
+            # Refused before the injector, so a hidden tool never consumes a
+            # fault occurrence meant for a visible one.
+            self._annotate("hidden_tool_refused", id=message.get("id"), tool=hidden)
+            self._send_to_client(
+                jsonrpc.error_response(message.get("id"), -32602, f"Unknown tool: {hidden}")
+            )
+            return
         decision = self.injector.decide(message)
         if not decision.injected:
             self._send_to_server(message)
@@ -235,9 +265,46 @@ class StdioFaultProxy:
             self._withhold.add(identifier)
 
     def _send_to_server(self, message: Message) -> None:
+        if self.contract is not None and jsonrpc.tool_name(message) is not None:
+            decision = self.contract.on_request(message)
+            if decision.note is not None:
+                self._annotate(
+                    "contract", action=decision.note, id=message.get("id"),
+                    tool=jsonrpc.tool_name(message),
+                )
+            for reply in decision.replies:
+                self._deliver(reply)
+            if not decision.forward:
+                return
         if self._to_server is not None:
             self._to_server.send(message)
             self._record("proxy->server", message)
+
+    def _deliver(self, message: Message) -> None:
+        """Send a response to the client unless a fault withholds its id."""
+        if jsonrpc.is_response(message):
+            identifier = message.get("id")
+            with self._withhold_lock:
+                withheld = identifier in self._withhold
+                self._withhold.discard(identifier)
+            if withheld:
+                # This is the fault: the server answered, the client will
+                # never hear it, and it cannot tell commit from no commit.
+                self._annotate("withheld", id=identifier, payload=message)
+                return
+        self._send_to_client(message)
+
+    def _rewrite_listing(self, message: Message) -> Message:
+        result = message.get("result")
+        if self.hide_tools and isinstance(result, dict) and isinstance(result.get("tools"), list):
+            kept = [
+                tool for tool in result["tools"]
+                if not (isinstance(tool, dict) and tool.get("name") in self.hide_tools)
+            ]
+            message = dict(message, result=dict(result, tools=kept))
+        if self.contract is not None:
+            message = self.contract.on_tools_list(message)
+        return message
 
     def _send_to_client(self, message: Message) -> None:
         if self._to_client is not None:
@@ -266,8 +333,14 @@ def run_proxy(
     contain: Optional[str] = None,
     mount: Optional[str] = None,
     run_label: Optional[str] = None,
+    contract: Optional[str] = None,
+    hide_tools: Optional[list[str]] = None,
 ) -> int:
-    """Entry point for `agent-fault-lab proxy`. Relays this process's stdio."""
+    """Entry point for `agent-fault-lab proxy`. Relays this process's stdio.
+
+    `contract` is None (no contract), "dedupe" (journal, status, receipts and
+    key replay) or "status" (journal, status and receipts, no replay).
+    """
     import sys
 
     plan = (
@@ -287,6 +360,8 @@ def run_proxy(
                 "contained": bool(contain),
                 "image": contain or None,
                 "run_label": run_label or None,
+                "contract": contract or None,
+                "hide_tools": sorted(hide_tools or []) or None,
             },
         )
         if trace_path
@@ -302,8 +377,12 @@ def run_proxy(
             mount=mount or cwd or os.getcwd(),
             run_label=run_label,
         )
+    if contract not in (None, "dedupe", "status"):
+        raise ValueError(f"unknown contract mode: {contract!r}")
     proxy = StdioFaultProxy(
-        command, plan=plan, trace=trace, cwd=cwd, containment=containment
+        command, plan=plan, trace=trace, cwd=cwd, containment=containment,
+        contract=EffectContract(dedupe=contract == "dedupe") if contract else None,
+        hide_tools=set(hide_tools or []),
     )
     try:
         return proxy.run(sys.stdin.buffer, sys.stdout.buffer)

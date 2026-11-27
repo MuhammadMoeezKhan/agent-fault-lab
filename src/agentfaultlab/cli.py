@@ -65,6 +65,22 @@ def _add_proxy(subparsers: argparse._SubParsersAction) -> None:
             "it if this proxy is killed before it can stop the server"
         ),
     )
+    parser.add_argument(
+        "--contract",
+        choices=("dedupe", "status"),
+        help=(
+            "wrap the server in the effect contract: 'dedupe' journals calls, "
+            "adds effect_status, stamps receipts and replays a repeated "
+            "idempotency key; 'status' does all of that except the replay"
+        ),
+    )
+    parser.add_argument(
+        "--hide-tool",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="remove this tool from tools/list and refuse calls to it (repeatable)",
+    )
 
 
 def _add_check(subparsers: argparse._SubParsersAction) -> None:
@@ -637,6 +653,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             contain=args.contain,
             mount=args.mount,
             run_label=args.run_label,
+            contract=args.contract,
+            hide_tools=args.hide_tool,
         )
     if command == "check":
         return _run_check(args)

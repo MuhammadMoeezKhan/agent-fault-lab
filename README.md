@@ -151,6 +151,20 @@ agent-fault-lab proxy --fault F1:write_file@1 --trace trace.jsonl \
 
 Everything the proxy does not need to understand passes through untouched, including methods newer than this release and server to client requests. Only the `tools/call` requests the plan names are altered, and the JSONL trace records every message and every injection.
 
+### Wrapping a server in the effect contract
+
+`--contract` puts a journal between the fault and the server, so a lost response looks like a loss between the client and a server that keeps the contract:
+
+```bash
+agent-fault-lab proxy --fault F1:write_file@1 --contract dedupe -- <server command>
+```
+
+- A `tools/call` may carry a key in `params._meta["agent-fault-lab/idempotency-key"]`. A repeat of an answered key is answered from the journal and never reaches the server; a repeat of a key still in flight waits for the first answer; a key reused with different arguments is refused.
+- An `effect_status` tool is added to `tools/list`. It reports what reached the server and what the server answered, looked up by key or by tool name plus arguments. It does not read the backend.
+- Every answered call carries a receipt in `result._meta["agent-fault-lab/receipt"]`.
+
+`--contract status` keeps the status tool and the receipts and turns key replay off. `--hide-tool NAME` removes a tool from `tools/list` and refuses calls to it, which makes a tool unconfirmable without changing the server.
+
 ### Writing a spec
 
 A spec is one JSON file per server, so it is also the unit of contribution: send a spec for your own server and the audit runs it unchanged. `{root}` is replaced with a fresh temporary directory per trial.
