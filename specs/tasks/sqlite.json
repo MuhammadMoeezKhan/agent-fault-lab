@@ -1,5 +1,6 @@
 {
   "spec": "specs/community-sqlite.json",
+  "read_tools": ["read_query"],
   "tasks": [
     {
       "id": "sqlite-charge-once",

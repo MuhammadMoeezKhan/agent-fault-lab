@@ -165,6 +165,11 @@ agent-fault-lab proxy --fault F1:write_file@1 --contract dedupe -- <server comma
 
 `--contract status` keeps the status tool and the receipts and turns key replay off. `--hide-tool NAME` removes a tool from `tools/list` and refuses calls to it, which makes a tool unconfirmable without changing the server.
 
+The same contract can be audited and run against agents:
+
+- `agent-fault-lab check SPEC --contract dedupe` runs the usual fixtures and fault cells with the server wrapped in the contract. Every fixture call carries its own key and the retry reuses it, so the clean "twice" baseline still applies twice. Rows say so in their notes and are not comparable to an unwrapped audit.
+- `agent-fault-lab consequence TASKS --arms hidden-read,hidden-read+contract` hides the task file's `read_tools` from the agent (and, in the second arm, adds `effect_status` through `--contract status`). Both arms keep the baseline prompt. A task file without `read_tools` is refused for these arms rather than run as the baseline.
+
 ### Writing a spec
 
 A spec is one JSON file per server, so it is also the unit of contribution: send a spec for your own server and the audit runs it unchanged. `{root}` is replaced with a fresh temporary directory per trial.

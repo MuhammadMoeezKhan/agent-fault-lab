@@ -176,7 +176,7 @@ def test_unknown_prompt_arm_is_rejected():
         def run(self, instruction, mcp_config_path, cwd):
             raise AssertionError("should not have run")
 
-    with pytest.raises(ValueError, match="unknown prompt arm"):
+    with pytest.raises(ValueError, match="unknown arm"):
         runner.run_episode(task, Never(), arm="nope")
 
 

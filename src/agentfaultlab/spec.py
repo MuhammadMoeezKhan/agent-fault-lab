@@ -539,6 +539,9 @@ def load_tasks(path: str) -> tuple[ServerTarget, list["AgentTask"]]:
                 target_tool=raw["target_tool"],
                 confirmable=raw.get("confirmable"),
                 note=raw.get("note", ""),
+                read_tools=tuple(
+                    raw.get("read_tools", document.get("read_tools", ())) or ()
+                ),
             )
         )
     if not tasks:

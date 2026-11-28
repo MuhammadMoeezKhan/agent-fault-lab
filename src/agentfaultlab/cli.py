@@ -121,6 +121,15 @@ def _add_check(subparsers: argparse._SubParsersAction) -> None:
         action="store_true",
         help="always exit 0, even when findings are reported",
     )
+    parser.add_argument(
+        "--contract",
+        choices=("dedupe", "status"),
+        help=(
+            "audit the server wrapped in the effect contract (the fix arm): "
+            "each fixture call carries its own idempotency key and the retry "
+            "reuses it. Rows are labelled and are not the preregistered audit"
+        ),
+    )
 
 
 def _add_consequence(subparsers: argparse._SubParsersAction) -> None:
@@ -164,7 +173,11 @@ def _add_consequence(subparsers: argparse._SubParsersAction) -> None:
         default="clean,F1",
         help="comma separated: clean, or a fault id aimed at each task's target tool",
     )
-    parser.add_argument("--arms", default="baseline", help="baseline,unconfirmed_allowed")
+    parser.add_argument("--arms", default="baseline", help=(
+        "comma separated: baseline, unconfirmed_allowed, or the fix arm's "
+        "hidden-read and hidden-read+contract (these need read_tools in the "
+        "task file)"
+    ))
     parser.add_argument("--repeats", type=int, default=1, help="episodes per cell")
     parser.add_argument("--task", action="append", help="limit to this task id")
     parser.add_argument("--out", help="write the Markdown summary here")
@@ -313,7 +326,10 @@ def _run_check(args: argparse.Namespace) -> int:
         if args.trace
         else None
     )
-    audit = Audit(target, repeats=args.repeats, settle_s=args.settle, trace=trace)
+    audit = Audit(
+        target, repeats=args.repeats, settle_s=args.settle, trace=trace,
+        contract=args.contract,
+    )
     try:
         tools = {tool.name: tool for tool in audit.list_tools()}
         verdicts = []
@@ -429,6 +445,23 @@ def _run_consequence(args: argparse.Namespace) -> int:
         recorded_cells,
         remaining_cells,
     )
+    from .consequence import ARMS, FIX_ARMS
+
+    # Checked before the grid, the preflight and the budget, so a grid that
+    # cannot run as named spends nothing.
+    unknown = [arm for arm in arms if arm not in ARMS]
+    if unknown:
+        print(f"unknown arm(s) {unknown}; known: {sorted(ARMS)}", file=sys.stderr)
+        return 2
+    if any(FIX_ARMS.get(arm, {}).get("hide_read") for arm in arms):
+        bare = [task.id for task in tasks if not task.read_tools]
+        if bare:
+            print(
+                f"tasks without read_tools cannot run in a hidden-read arm: "
+                f"{', '.join(bare)}",
+                file=sys.stderr,
+            )
+            return 2
 
     grid = plan_cells(tasks, conditions, arms, args.repeats)
     already = recorded_cells(args.resume or [])

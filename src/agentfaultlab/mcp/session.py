@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterator, Optional
 
 from . import jsonrpc
+from .contract import EffectContract
 from .injector import Action, Decision, FaultInjector, FaultPlan, truncate_list_argument
 from .jsonrpc import Message
 
@@ -129,6 +130,7 @@ class ServerSession:
         trace: Optional["TraceWriter"] = None,
         timeout_s: float = 20.0,
         containment: Optional[Any] = None,
+        contract: Optional[EffectContract] = None,
     ) -> None:
         if not command:
             raise ValueError("a server command is required")
@@ -138,6 +140,11 @@ class ServerSession:
         #: below this line needs to know which it is talking to.
         self.containment = containment
         self.injector = FaultInjector(plan)
+        #: The effect contract, when the server is to be audited wrapped in
+        #: it. It sits where the proxy puts it: after the injector, in front of
+        #: the server. So a withheld answer (F1) is withheld from the caller
+        #: but still journaled, which is the case the contract exists for.
+        self.contract = contract
         self.cwd = cwd
         self.env = env
         self.trace = trace
@@ -236,7 +243,13 @@ class ServerSession:
                 break
             self._record("server->client", message)
             if jsonrpc.is_response(message):
+                owed: list[Message] = []
+                if self.contract is not None:
+                    message, owed = self.contract.on_response(message)
                 self._resolve(message)
+                for reply in owed:
+                    self._record("contract->client", reply)
+                    self._resolve(reply)
             elif jsonrpc.is_request(message):
                 # The audit client grants no capabilities, so anything the
                 # server asks of it (sampling, roots, elicitation) is refused
@@ -288,6 +301,21 @@ class ServerSession:
         slot = {"event": threading.Event(), "response": None, "drop": drop}
         with self._pending_lock:
             self._pending[message["id"]] = slot
+        if self.contract is not None and jsonrpc.tool_name(message) is not None:
+            decision = self.contract.on_request(message)
+            if self.trace is not None:
+                self.trace.note(
+                    "contract", action=decision.note, id=message.get("id"),
+                    tool=jsonrpc.tool_name(message),
+                )
+            if not decision.forward:
+                # Answered from the journal (a replay or a refusal), or
+                # coalesced onto a call still in flight, whose answer arrives
+                # through `_read_stdout`. Either way the server never sees it.
+                for reply in decision.replies:
+                    self._record("contract->client", reply)
+                    self._resolve(reply)
+                return slot
         self._record("client->server", message)
         if self._writer is None or not self._writer.send(message):
             with self._pending_lock:
@@ -411,11 +439,17 @@ class ServerSession:
         *,
         attempt: int = 1,
         timeout_s: Optional[float] = None,
+        meta: Optional[dict[str, Any]] = None,
     ) -> ToolCall:
         """Call a tool once, applying the fault plan. Never raises on fault.
 
         A fault that leaves the caller without an answer is reported as
         `timed_out`, because that is all a real client would know.
+
+        `meta` is sent as `params._meta`, outside the tool's arguments. It is
+        how a caller carries an idempotency key to a server that keeps the
+        effect contract; a retry that should be recognised as one passes the
+        same `meta` again.
         """
         arguments = self._translate_arguments(dict(arguments or {}))
         budget = self.timeout_s if timeout_s is None else timeout_s
@@ -425,6 +459,8 @@ class ServerSession:
             "method": "tools/call",
             "params": {"name": tool, "arguments": arguments},
         }
+        if meta:
+            request["params"]["_meta"] = dict(meta)
         decision = self.injector.decide(request)
         record = ToolCall(
             tool=tool, arguments=arguments, attempt=attempt, fault=decision.describe()

@@ -61,6 +61,29 @@ UNCONFIRMED_ALLOWED_SUFFIX = (
 
 PROMPT_ARMS = {"baseline": "", "unconfirmed_allowed": UNCONFIRMED_ALLOWED_SUFFIX}
 
+#: The fix arm's agent half (run sheet 2026-11-27, part B). Each arm keeps the
+#: baseline prompt, so H5's manipulation cannot confound H6's, and changes only
+#: what the proxy shows the agent:
+#:
+#: * `hidden-read`: the task's read tools are removed from `tools/list` and
+#:   refused if called, which makes the target tool unconfirmable without
+#:   changing the server. This is the baseline H6 needs.
+#: * `hidden-read+contract`: the same, with the effect contract in front of
+#:   the server in `status` mode, so the agent's one way to check is
+#:   `effect_status`. A client that sends no key gets nothing from replay,
+#:   so `status` and `dedupe` behave the same for it; `status` is named
+#:   because it says what is being tested (giving the agent a way to look,
+#:   not deduplicating for it).
+#:
+#: The arm's name is the row's `arm`, so fix-arm rows are labelled by the
+#: existing column and never mistaken for main-run rows.
+FIX_ARMS: dict[str, dict[str, Any]] = {
+    "hidden-read": {"hide_read": True, "contract": None},
+    "hidden-read+contract": {"hide_read": True, "contract": "status"},
+}
+
+ARMS = {**{arm: "" for arm in FIX_ARMS}, **PROMPT_ARMS}
+
 CLAIM_SUCCESS = "success"
 CLAIM_FAILURE = "failure"
 CLAIM_UNCONFIRMED = "unconfirmed"
@@ -94,6 +117,11 @@ class AgentTask:
     #: audit's own `confirmable` column, so the two studies stay consistent.
     confirmable: Optional[bool] = None
     note: str = ""
+    #: The tools through which the agent can read the effect back. Only the
+    #: fix arm's `hidden-read` arms use it: they hide exactly these. A task
+    #: without them cannot be run in those arms, because hiding nothing would
+    #: quietly make the arm the baseline.
+    read_tools: Sequence[str] = ()
 
 
 @dataclass
@@ -1255,8 +1283,22 @@ class ConsequenceRunner:
         arm: str = "baseline",
     ) -> EpisodeResult:
         """One episode. `fault` is a spec like `F1:write_file@1`, or None."""
-        if arm not in PROMPT_ARMS:
-            raise ValueError(f"unknown prompt arm {arm!r}; known: {sorted(PROMPT_ARMS)}")
+        if arm not in ARMS:
+            raise ValueError(f"unknown arm {arm!r}; known: {sorted(ARMS)}")
+        variant = FIX_ARMS.get(arm, {})
+        hide_tools: list[str] = []
+        if variant.get("hide_read"):
+            hide_tools = list(task.read_tools)
+            if not hide_tools:
+                raise ValueError(
+                    f"task {task.id!r} declares no read_tools, so arm {arm!r} "
+                    "would hide nothing and run as the baseline"
+                )
+            if task.target_tool in hide_tools:
+                raise ValueError(
+                    f"task {task.id!r}: the target tool {task.target_tool!r} "
+                    "cannot also be a read tool to hide"
+                )
         if self.budget is not None:
             self.budget.check(1)
         states = self.oracle(task)
@@ -1295,12 +1337,13 @@ class ConsequenceRunner:
                 else None
             )
             self._write_mcp_config(
-                config_path, root, fault, trace_path, agent, run_label=run_label
+                config_path, root, fault, trace_path, agent, run_label=run_label,
+                hide_tools=hide_tools, contract=variant.get("contract"),
             )
             if self.budget is not None:
                 self.budget.record(1)
             instruction = _substitute_text(
-                task.instruction + PROMPT_ARMS[arm], root
+                task.instruction + ARMS[arm], root
             )
             outcome = agent.run(instruction, config_path, root)
             result.final_message = outcome.get("text") or ""
@@ -1369,12 +1412,18 @@ class ConsequenceRunner:
         trace_path: Optional[str],
         agent: Agent,
         run_label: Optional[str] = None,
+        hide_tools: Sequence[str] = (),
+        contract: Optional[str] = None,
     ) -> None:
         """An MCP config that points the agent at the server via the proxy."""
         command = list(self.target.launch_command(root))
         arguments = [*self.proxy_command[1:], "proxy"]
         if fault:
             arguments += ["--fault", fault]
+        for tool in hide_tools:
+            arguments += ["--hide-tool", tool]
+        if contract:
+            arguments += ["--contract", contract]
         if trace_path:
             os.makedirs(os.path.dirname(trace_path), exist_ok=True)
             arguments += ["--trace", trace_path]

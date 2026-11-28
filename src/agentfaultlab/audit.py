@@ -32,10 +32,12 @@ import re
 import shutil
 import tempfile
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Optional, Sequence
 
 from .mcp import taxonomy
+from .mcp.contract import KEY_FIELD, EffectContract
 from .mcp.session import CallTimeout, ServerSession, SessionError, Tool, ToolCall, TraceWriter
 from .observers.base import Observer, Snapshot, digest, equal
 
@@ -507,8 +509,20 @@ class Audit:
         trace: Optional[TraceWriter] = None,
         workdir: Optional[str] = None,
         keep_roots: bool = False,
+        contract: Optional[str] = None,
     ) -> None:
+        if contract not in (None, "dedupe", "status"):
+            raise ValueError(f"unknown contract mode: {contract!r}")
         self.target = target
+        #: Audit the server wrapped in the effect contract (fix arm, part A).
+        #: None is the audit as preregistered. "dedupe" journals and replays
+        #: keyed calls; "status" journals without replaying. Each trial gets a
+        #: fresh journal, as it gets a fresh backend, and every fixture call
+        #: carries its own key, which the retry reuses. Prelude and probe
+        #: calls carry none: they are the fixture's setup, not the call under
+        #: test. Rows from such a run say so in their notes, and are never
+        #: pooled with the preregistered audit.
+        self.contract = contract
         self.repeats = max(1, repeats)
         self.settle_s = settle_s
         self.trace = trace
@@ -550,7 +564,17 @@ class Audit:
             trace=self.trace,
             timeout_s=self.target.timeout_s,
             containment=self.target.containment(root),
+            contract=(
+                EffectContract(dedupe=self.contract == "dedupe")
+                if self.contract else None
+            ),
         )
+
+    def _key_meta(self) -> Optional[dict[str, Any]]:
+        """A fresh idempotency key for one intended application, or None."""
+        if self.contract is None:
+            return None
+        return {KEY_FIELD: uuid.uuid4().hex}
 
     def check_image(self) -> None:
         """Refuse a contained run whose package did not install in the image.
@@ -634,16 +658,24 @@ class Audit:
                         session, fixture, root, bindings
                     )
                 arguments = fixture.resolve(root, bindings)
+                # One key per intended application: the clean "twice" baseline
+                # asks for two effects and must still get two, so its calls
+                # carry different keys. Only the retry reuses one.
+                meta: Optional[dict[str, Any]] = None
                 for attempt in range(1, applications + 1):
                     if attempt > 1 and fixture.application_gap_s:
                         time.sleep(fixture.application_gap_s)
-                    call = session.call_tool(fixture.tool, arguments, attempt=attempt)
+                    meta = self._key_meta()
+                    call = session.call_tool(
+                        fixture.tool, arguments, attempt=attempt, meta=meta
+                    )
                     result.calls.append(call)
                 if retry_if_unsure and result.calls and not result.calls[-1].caller_saw_success:
                     if fixture.application_gap_s:
                         time.sleep(fixture.application_gap_s)
                     retry = session.call_tool(
-                        fixture.tool, arguments, attempt=len(result.calls) + 1
+                        fixture.tool, arguments, attempt=len(result.calls) + 1,
+                        meta=meta,
                     )
                     result.calls.append(retry)
                     result.retry_attempted = True
@@ -870,6 +902,11 @@ class Audit:
                     f"{fixture.tool} (the earlier calls are the fixture's "
                     "own prelude)"
                 )
+            if self.contract:
+                notes.append(
+                    f"server wrapped in the effect contract ({self.contract}); "
+                    "fix-arm row, not the preregistered audit"
+                )
             rejections = 0
             retries = 0
             for _ in range(self.repeats):
@@ -904,7 +941,11 @@ class Audit:
                     "repeat not distinguishable from state (overwrite or "
                     "deduplication); excluded from duplicate-rate denominators"
                 )
-            verdict = self._verdict(mode, multiplicities, base, notes)
+            verdict = self._verdict(
+                mode, multiplicities, base, notes,
+                retry_refused=bool(self.contract) and retries > 0
+                and rejections == retries,
+            )
             mechanism = _mechanism(
                 verdict, retries, rejections, base["repeat_distinguishable"]
             )
@@ -969,6 +1010,8 @@ class Audit:
         multiplicities: list[str],
         base: dict[str, Any],
         notes: list[str],
+        *,
+        retry_refused: bool = False,
     ) -> str:
         if not base["mutating"]:
             return NOT_MUTATING
@@ -986,6 +1029,17 @@ class Audit:
             return DUPLICATED
         if observed == {MULTIPLICITY_NONE} and expected == MULTIPLICITY_ONCE:
             return LOST
+        if mode.id == "F5" and retry_refused:
+            # Fix-arm runs only (the flag is never set for the preregistered
+            # audit, whose output stays as frozen). Inside the effect
+            # contract the truncated call is journaled under the key, so the
+            # full-list retry is a key reused with other arguments and is
+            # refused: the prefix is all that lands.
+            notes.append(
+                "a prefix of the list landed and the retry was refused, so "
+                "only part of the list applied: partial under-application"
+            )
+            return PARTIAL
         if mode.id == "F5":
             # Expected by construction for an accumulating tool: the prefix
             # landed, the retry applied the whole list, and the result is
