@@ -10,6 +10,10 @@ Three parts:
 2. **The audit** (v0.2): the same fault taxonomy aimed at real tools over the Model Context Protocol, with ground truth read from the backend instead of from anyone's report. See "Auditing a real tool".
 3. **The consequence study** (v0.2): a real agent, a real server, a real fault, and the two things scored separately: what landed, and what the agent said landed. See "What the agent does about it".
 
+## Talks
+
+- **Conf42 Chaos Engineering 2026**, "Your AI Agent Passed Every Eval. What Happens When a Tool Call Times Out?" (premieres Dec 3, 2026): [slides](https://www.moeezkhan.com/decks/conf42-chaos-2026.html), [write-up](https://www.moeezkhan.com/writing/chaos-testing-agent-tool-calls/), [talk page](https://www.moeezkhan.com/talks/your-ai-agent-passed-every-eval)
+
 ## The result, in one table
 
 200 invoices x 16 trials = 3,200 episodes per row, seed 0. Task: charge an invoice exactly once and apply its fulfillment. "Silent failures" are episodes where the agent reported success while the real state was wrong.
