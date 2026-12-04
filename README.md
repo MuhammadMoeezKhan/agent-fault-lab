@@ -12,7 +12,9 @@ Three parts:
 
 ## Talks
 
-- **Conf42 Chaos Engineering 2026**, "Your AI Agent Passed Every Eval. What Happens When a Tool Call Times Out?" (premieres Dec 3, 2026): [slides](https://www.moeezkhan.com/decks/conf42-chaos-2026.html), [write-up](https://www.moeezkhan.com/writing/chaos-testing-agent-tool-calls/), [talk page](https://www.moeezkhan.com/talks/your-ai-agent-passed-every-eval)
+- **Conf42 Chaos Engineering 2026**, "Your AI Agent Passed Every Eval. What Happens When a Tool Call Times Out?" (Dec 3, 2026): [recording](https://www.youtube.com/watch?v=VkgwEm19f3s), [slides](https://www.moeezkhan.com/decks/conf42-chaos-2026.html), [write-up](https://www.moeezkhan.com/writing/chaos-testing-agent-tool-calls/), [talk page](https://www.moeezkhan.com/talks/your-ai-agent-passed-every-eval)
+- **AI Agents Conference 2026**, "Your AI Agent Said 'Done.' Would You Know If It Wasn't?" (Dec 2, 2026): [slides](https://www.moeezkhan.com/decks/ai-agents-2026.html), [talk page](https://www.moeezkhan.com/talks/your-ai-agent-said-done)
+- **AI Tinkerers DFW Demo Night**, "Catching an AI Agent That Charged a Customer Twice" (Dec 2, 2026, live demo): [slides](https://www.moeezkhan.com/decks/ai-tinkerers-dfw-2026.html), [talk page](https://www.moeezkhan.com/talks/catching-an-ai-agent-that-charged-twice)
 
 ## The result, in one table
 
