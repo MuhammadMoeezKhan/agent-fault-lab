@@ -11,8 +11,8 @@
     ],
     "version": "minnimemory (npm latest at image build time)",
     "note": "Drawn in frame order from block 3 of Frame 3. Four tools, none annotated. It reads a project's agent-memory files and writes its own discovery record. It refuses to guess the folder and names one explicitly, which is the behaviour that makes it auditable against a seeded project rather than against anything of the operator's.",
-    "note_containment": "Worth recording for the containment section rather than only here: this server writes under `~/.claude`, the agent's own configuration directory, which hard rule 9 names as off limits to an unaudited server. Contained, that is the throwaway HOME inside the trial root and harmless. On a host run it would have written into the real one. It is the clearest justification in the sample for the rule, and it was found by running the server, not by reading about it.",
-    "note_scope": "Its own error message invites the caller to pass the operator's assistant memory folder and every file currently loaded into the agent's context. That path was not taken and is not auditable: it would mean handing a third-party server this program's own notes. The fixture names a seeded project instead, which the same message offers as the alternative.",
+    "note_containment": "The record is written under HOME, which this spec sets to `{root}/home`, so the observer reads it at `home/.claude/minnimemory` inside the trial root.",
+    "note_scope": "The fixture passes the seeded project in the trial root as `target`; no other folder is passed.",
     "env": {
       "HOME": "{root}/home",
       "NO_COLOR": "1"
