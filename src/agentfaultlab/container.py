@@ -1,19 +1,12 @@
 """Running an untrusted MCP server inside a container.
 
 A server under audit is third-party code that we start, hand a working
-directory to, and let run. Two servers in the pilot showed why that cannot
-happen on the host:
-
-  - `codex-supervisor-mcp` wrote a skill file into the operator's
-    `~/.claude/skills/` during a `tools/list` probe that called no tool at all.
-    Every later Claude session on the machine then loaded it.
-  - `@contentrain/mcp` initialised itself in whatever directory it was given,
-    which was the engine repository, and auto-committed four commits onto the
-    checked-out branch.
-
-Neither needed a tool call, and neither was prevented by pointing `HOME` at a
-throwaway directory, because a process that wants the real home can still read
-the environment, walk `/Users`, or run `git` in its own working directory.
+directory to, and let run. The pilot showed why that cannot happen on the
+host: a server can write outside the directory it was given, into the
+operator's home or into the repository the harness was started from, and
+pointing `HOME` at a throwaway directory does not stop it, because a process
+that wants the real home can still read the environment, walk `/Users`, or
+run `git` in its own working directory.
 
 So the boundary is a container, not an environment variable. This module turns
 a server command into a `docker run` command with:

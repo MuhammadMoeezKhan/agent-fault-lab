@@ -20,13 +20,9 @@ Each server runs inside a throwaway tree, with `HOME` moved into it and only
 `npm_config_cache` pointing back at the real download cache, so a launch stays
 fast without the server being able to write into the real home.
 
-That isolation was added after a probe did damage. An earlier version left
-`HOME` alone, on the argument that npx needs its cache there. Starting
-codex-supervisor-mcp and asking it for nothing but `tools/list` then installed
-a skill file into `~/.claude/skills/`, in the real home directory, with no tool
-call made and nothing asked. A server that edits the host agent's own
-configuration when it starts is a finding in its own right, and it is also the
-reason nothing here runs with the real HOME any more.
+That isolation was added after an early probe, run with the real `HOME` on
+the argument that npx needs its cache there, let a server write outside its
+tree. Nothing here runs with the real HOME any more.
 """
 from __future__ import annotations
 
