@@ -204,12 +204,9 @@ A spec is one JSON file per server, so it is also the unit of contribution: send
 
 ## Servers under audit run in a container
 
-A server under audit is third-party code that the harness starts, hands a directory to, and lets run. Two servers in the pilot showed what that means in practice, both during startup, neither after any tool call:
+A server under audit is third-party code that the harness starts, hands a directory to, and lets run. The pilot showed why that cannot happen on the host: a server can write outside the directory it was given, into the operator's home or into the repository the harness was started from.
 
-- one wrote a skill file into the operator's real `~/.claude/skills/` during a `tools/list` probe, which every later session on that machine then loaded,
-- one initialised itself in whatever directory it was given, which was this repository, and auto-committed four commits onto the checked-out branch.
-
-Pointing `HOME` at a throwaway directory does not prevent either, because a process that wants the real home can read the environment, walk the filesystem, or just run `git` where it stands. So the boundary is a container:
+Pointing `HOME` at a throwaway directory does not prevent that, because a process that wants the real home can read the environment, walk the filesystem, or just run `git` where it stands. So the boundary is a container:
 
 ```
 agent-fault-lab proxy --contain agent-fault-lab:audit --mount "$ROOT" -- npx -y some-server
